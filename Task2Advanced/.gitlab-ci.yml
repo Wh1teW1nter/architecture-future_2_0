@@ -1,0 +1,126 @@
+# Альтернатива GitHub Actions (если репозиторий на GitLab).
+# Скопируйте файл в корень репозитория как .gitlab-ci.yml
+# либо подключите include: local: Task2Advanced/.gitlab-ci.yml
+
+stages:
+  - validate
+  - plan
+  - apply
+
+variables:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_ROOT: "Task2Advanced/envs"
+  TF_VERSION: "1.9.8"
+
+.tf_base:
+  image:
+    name: hashicorp/terraform:${TF_VERSION}
+    entrypoint: [""]
+  before_script:
+    - export AWS_ACCESS_KEY_ID="$TF_STATE_ACCESS_KEY"
+    - export AWS_SECRET_ACCESS_KEY="$TF_STATE_SECRET_KEY"
+    - cd "${TF_ROOT}/${TF_ENV}"
+    - terraform init -reconfigure -backend-config=../../backend/${TF_ENV}.hcl
+
+fmt:
+  extends: .tf_base
+  stage: validate
+  script:
+    - cd "$CI_PROJECT_DIR/Task2Advanced"
+    - terraform fmt -check -recursive
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH
+
+plan:dev:
+  extends: .tf_base
+  stage: plan
+  variables:
+    TF_ENV: "dev"
+  script:
+    - terraform validate
+    - terraform plan -var-file=terraform.tfvars -out=tfplan
+  artifacts:
+    paths:
+      - Task2Advanced/envs/dev/tfplan
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+plan:stage:
+  extends: .tf_base
+  stage: plan
+  variables:
+    TF_ENV: "stage"
+  script:
+    - terraform plan -var-file=terraform.tfvars -out=tfplan
+  artifacts:
+    paths:
+      - Task2Advanced/envs/stage/tfplan
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+
+plan:prod:
+  extends: .tf_base
+  stage: plan
+  variables:
+    TF_ENV: "prod"
+  script:
+    - terraform plan -var-file=terraform.tfvars -out=tfplan
+  artifacts:
+    paths:
+      - Task2Advanced/envs/prod/tfplan
+    expire_in: 1 day
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+
+apply:dev:
+  extends: .tf_base
+  stage: apply
+  variables:
+    TF_ENV: "dev"
+  script:
+    - terraform apply -input=false tfplan
+  needs:
+    - plan:dev
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+  environment:
+    name: dev
+
+apply:stage:
+  extends: .tf_base
+  stage: apply
+  variables:
+    TF_ENV: "stage"
+  script:
+    - terraform apply -input=false tfplan
+  needs:
+    - plan:stage
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+  environment:
+    name: stage
+
+apply:prod:
+  extends: .tf_base
+  stage: apply
+  variables:
+    TF_ENV: "prod"
+  script:
+    - terraform apply -input=false tfplan
+  needs:
+    - plan:prod
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: manual
+  environment:
+    name: prod
+    deployment_tier: production

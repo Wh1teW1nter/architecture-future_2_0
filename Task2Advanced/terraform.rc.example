@@ -1,0 +1,15 @@
+# Скопируйте этот файл в %APPDATA%\terraform.rc
+# (уже создан у пользователя при настройке окружения).
+#
+# Нужен, если registry.terraform.io недоступен:
+# провайдеры качаются с зеркала Яндекса.
+
+provider_installation {
+  network_mirror {
+    url     = "https://terraform-mirror.yandexcloud.net/"
+    include = ["registry.terraform.io/*/*"]
+  }
+  direct {
+    exclude = ["registry.terraform.io/*/*"]
+  }
+}

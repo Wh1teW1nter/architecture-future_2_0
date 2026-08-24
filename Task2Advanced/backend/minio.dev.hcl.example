@@ -1,0 +1,10 @@
+# Пример для локального MinIO (Terraform 1.5.x).
+bucket = "future20-tf-state-fk"
+key    = "Task2Advanced/envs/dev/terraform.tfstate"
+region = "us-east-1"
+
+endpoint                    = "http://127.0.0.1:9000"
+skip_region_validation      = true
+skip_credentials_validation = true
+skip_metadata_api_check     = true
+force_path_style            = true

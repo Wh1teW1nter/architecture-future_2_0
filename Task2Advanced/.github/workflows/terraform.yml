@@ -1,0 +1,150 @@
+name: Terraform Task2
+
+# Plan на PR; apply — только вручную (workflow_dispatch) + GitHub Environment approval.
+on:
+  pull_request:
+    paths:
+      - "Task1Advanced/modules/vm/**"
+      - "Task2Advanced/**"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Целевое окружение"
+        required: true
+        type: choice
+        options:
+          - dev
+          - stage
+          - prod
+      action:
+        description: "Действие"
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+        default: plan
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  WORKING_DIR: Task2Advanced/envs
+
+jobs:
+  plan:
+    name: terraform plan (${{ github.event.inputs.environment || 'dev' }})
+    runs-on: ubuntu-latest
+    # Для PR всегда планируем dev (безопасная изоляция).
+    # Для manual — выбранное окружение.
+    env:
+      ENV_NAME: ${{ github.event.inputs.environment || 'dev' }}
+    defaults:
+      run:
+        working-directory: Task2Advanced/envs/${{ github.event.inputs.environment || 'dev' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Configure cloud credentials
+        env:
+          YC_TOKEN: ${{ secrets.YC_TOKEN }}
+          YC_CLOUD_ID: ${{ secrets.YC_CLOUD_ID }}
+          YC_FOLDER_ID: ${{ secrets.YC_FOLDER_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_SECRET_KEY }}
+        run: |
+          test -n "$YC_TOKEN" || { echo "YC_TOKEN secret is required"; exit 1; }
+          test -n "$AWS_ACCESS_KEY_ID" || { echo "TF_STATE_ACCESS_KEY secret is required"; exit 1; }
+          echo "YC_TOKEN=$YC_TOKEN" >> "$GITHUB_ENV"
+          echo "YC_CLOUD_ID=$YC_CLOUD_ID" >> "$GITHUB_ENV"
+          echo "YC_FOLDER_ID=$YC_FOLDER_ID" >> "$GITHUB_ENV"
+          echo "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" >> "$GITHUB_ENV"
+          echo "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY" >> "$GITHUB_ENV"
+
+      - name: Terraform fmt
+        working-directory: Task2Advanced
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init (remote backend)
+        run: |
+          terraform init -reconfigure \
+            -backend-config=../../backend/${ENV_NAME}.hcl
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Terraform plan
+        run: |
+          terraform plan \
+            -var-file=terraform.tfvars \
+            -out=tfplan \
+            -input=false
+
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ github.event.inputs.environment || 'dev' }}
+          path: Task2Advanced/envs/${{ github.event.inputs.environment || 'dev' }}/tfplan
+          retention-days: 5
+
+  apply:
+    name: terraform apply (${{ github.event.inputs.environment }})
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'apply'
+    runs-on: ubuntu-latest
+    # GitHub Environment с required reviewers = approval «по кнопке».
+    environment: ${{ github.event.inputs.environment }}
+    env:
+      ENV_NAME: ${{ github.event.inputs.environment }}
+    defaults:
+      run:
+        working-directory: Task2Advanced/envs/${{ github.event.inputs.environment }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+
+      - name: Configure cloud credentials
+        env:
+          YC_TOKEN: ${{ secrets.YC_TOKEN }}
+          YC_CLOUD_ID: ${{ secrets.YC_CLOUD_ID }}
+          YC_FOLDER_ID: ${{ secrets.YC_FOLDER_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.TF_STATE_ACCESS_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TF_STATE_SECRET_KEY }}
+        run: |
+          echo "YC_TOKEN=$YC_TOKEN" >> "$GITHUB_ENV"
+          echo "YC_CLOUD_ID=$YC_CLOUD_ID" >> "$GITHUB_ENV"
+          echo "YC_FOLDER_ID=$YC_FOLDER_ID" >> "$GITHUB_ENV"
+          echo "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" >> "$GITHUB_ENV"
+          echo "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY" >> "$GITHUB_ENV"
+
+      - name: Terraform init (remote backend)
+        run: |
+          terraform init -reconfigure \
+            -backend-config=../../backend/${ENV_NAME}.hcl
+
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ github.event.inputs.environment }}
+          path: Task2Advanced/envs/${{ github.event.inputs.environment }}
+
+      - name: Terraform apply (approved)
+        run: terraform apply -input=false tfplan
