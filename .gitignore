@@ -1,0 +1,14 @@
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+tfplan
+crash.log
+.idea/
+.vscode/
+*.log
+yc-sa-key.json
+*-sa-key.json
+*.pem
+id_ed25519
+id_rsa
